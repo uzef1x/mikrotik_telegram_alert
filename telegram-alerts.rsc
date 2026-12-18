@@ -14,6 +14,7 @@
 #   Install RouterOS updates automatically, Sundays 04:10, once a version is a week old:
 #        /system/scheduler/enable tg-auto-update
 #        /system/routerboard/settings/set auto-upgrade=yes   (so the firmware is updated too)
+# Firewall alerts: give any firewall rule log=yes and log-prefix "tg" (or "tg-NAME" to name it in the message).
 # Remove everything: import telegram-alerts-uninstall.rsc
 #
 # Everything this adds is named tg-... (scripts, schedulers, address lists) or commented "tg-alerts".
@@ -294,10 +295,100 @@
         :set out ("SSH key added: " . [:pick $m ($s + 6) $e] . ".")
     }
 }
+# Firewall: your own rules with log=yes and log-prefix "tg" (or "tg-NAME" to name the rule), e.g.
+#   "tg-ssh input: in:ether1 out:(unknown 0), connection-state:new src-mac ..., proto TCP (SYN), 1.2.3.4:5555->5.6.7.8:22, len 60"
+# One message per source address an hour, at most 20 addresses an hour (kept in the script tg-fw-seen).
+:if (($out = "") && ($tp ~ "firewall") && ($m ~ "^tg[ -]")) do={
+    :local sp [:find $m " "]
+    :local label ""
+    :if ([:pick $m 2 3] = "-") do={ :set label (" (" . [:pick $m 3 $sp] . ")") }
+    :local inif ""
+    :local i [:find $m " in:"]
+    :if ([:typeof $i] = "num") do={
+        :local ie [:find $m " " ($i + 3)]
+        :if ([:typeof $ie] = "num") do={ :set inif [:pick $m ($i + 4) $ie] }
+        :if ([:pick $inif 0 1] = "(") do={ :set inif "" }
+    }
+    :local proto ""
+    :local src ""
+    :local port ""
+    :local p [:find $m ", proto "]
+    :if ([:typeof $p] = "num") do={
+        :local pe [:find $m " " ($p + 7)]
+        :local pc [:find $m "," ($p + 7)]
+        :if ([:typeof $pe] != "num") do={ :set pe $pc }
+        :if (([:typeof $pc] = "num") && ($pc < $pe)) do={ :set pe $pc }
+        :if ([:typeof $pe] = "num") do={ :set proto [:pick $m ($p + 8) $pe] }
+        :local a [:find $m "->" $p]
+        :if ([:typeof $a] = "num") do={
+            :local s $p
+            :local n [:find $m ", " $s]
+            :while (([:typeof $n] = "num") && ($n < $a)) do={ :set s $n; :set n [:find $m ", " $s] }
+            :set src [:pick $m ($s + 2) $a]
+            :local de [:find $m "," $a]
+            :if ([:typeof $de] != "num") do={ :set de [:len $m] }
+            :local dst [:pick $m ($a + 2) $de]
+            # "1.2.3.4:5555" has a port; "[2001:db8::1]:22" too; a bare IPv6 address has none.
+            :if ([:pick $src 0 1] = "[") do={
+                :set src [:pick $src 1 [:find $src "]"]]
+            } else={
+                :local c1 [:find $src ":"]
+                :if (([:typeof $c1] = "num") && ([:typeof [:find $src ":" $c1]] != "num")) do={ :set src [:pick $src 0 $c1] }
+            }
+            :if ([:pick $dst 0 1] = "[") do={
+                :local rb [:find $dst "]:"]
+                :if ([:typeof $rb] = "num") do={ :set port [:pick $dst ($rb + 2) [:len $dst]] }
+            } else={
+                :local c1 [:find $dst ":"]
+                :if (([:typeof $c1] = "num") && ([:typeof [:find $dst ":" $c1]] != "num")) do={ :set port [:pick $dst ($c1 + 1) [:len $dst]] }
+            }
+        }
+    }
+    :local text ("Firewall" . $label . ": " . [:pick $m ($sp + 1) [:len $m]])
+    :if ([:len $text] > 120) do={ :set text ([:pick $text 0 117] . "...") }
+    :if (([:len $proto] > 0) && ([:len $src] > 0)) do={
+        :set text ("Firewall" . $label . ": " . $proto . " from " . $src)
+        :if ([:len $port] > 0) do={ :set text ($text . " to port " . $port) }
+        :if ([:len $inif] > 0) do={ :set text ($text . " on " . $inif) }
+        :set text ($text . ".")
+    }
+    :local key $src
+    :if ([:len $key] = 0) do={ :set key $label }
+    :local fid [/system/script/find name=tg-fw-seen]
+    :if ([:len $fid] = 0) do={
+        /system/script/add name=tg-fw-seen policy=read comment="tg-alerts: firewall alerts sent in the last hour" source=""
+        :set fid [/system/script/find name=tg-fw-seen]
+    }
+    :local now [:timestamp]
+    :local rest [/system/script/get $fid source]
+    :local keep ""
+    :local cnt 0
+    :local dup false
+    :local e [:find $rest "\n"]
+    :while ([:typeof $e] = "num") do={
+        :local ln [:pick $rest 0 $e]
+        :local b [:find $ln "|"]
+        :if ([:typeof $b] = "num") do={
+            :local t 0s
+            :do { :set t [:totime [:pick $ln 0 $b]] } on-error={}
+            :if (($now - $t) < 1h) do={
+                :set keep ($keep . $ln . "\n")
+                :set cnt ($cnt + 1)
+                :if ([:pick $ln ($b + 1) [:len $ln]] = $key) do={ :set dup true }
+            }
+        }
+        :set rest [:pick $rest ($e + 1) [:len $rest]]
+        :set e [:find $rest "\n"]
+    }
+    :if ((!$dup) && ($cnt < 20)) do={
+        /system/script/set $fid source=($keep . [:tostr $now] . "|" . $key . "\n")
+        :set out $text
+    }
+}
 # Router changes: "<what> by <how>:<user>@<ip>/... (<command>)" -> "Router change: <what> (by <user> from <ip>)."
 :if (($out = "") && ($tp ~ "system") && ($m ~ " by ")) do={
     :local skip false
-    :if ($m ~ "/system script set (tg-config|tg-known-macs|tg-au-seen|tg-au-pending|tg-au-fwboot|tg-queue|tg-stats|tg-sendfails) ") do={ :set skip true }
+    :if ($m ~ "/system script set (tg-config|tg-known-macs|tg-au-seen|tg-au-pending|tg-au-fwboot|tg-queue|tg-stats|tg-sendfails|tg-fw-seen) ") do={ :set skip true }
     :if ($m ~ "script:tg-") do={ :set skip true }
     :if ($m ~ "^[Rr]outer (was )?rebooted") do={ :set skip true }
     # The installer adding its own log rules.
@@ -744,6 +835,7 @@
 /system/logging/add topics=interface regex="link (up|down)" action=tgalert
 /system/logging/add topics=account regex="logged in from" action=tgalert
 /system/logging/add topics=ssh regex="^[0-9]+bit public key imported" action=tgalert
+/system/logging/add topics=firewall regex="^tg[ -]" action=tgalert
 /system/logging/add topics=system,info,!account regex=" by " action=tgalert
 
 # ---------- start ----------

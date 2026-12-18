@@ -14,7 +14,7 @@
 Your MikroTik router sends you a short Telegram message when something happens:
 failed logins, logins, new devices on the network, router users and passwords, SSH keys,
 any setting change, cables plugged or unplugged, USB devices, power cuts and restarts,
-new RouterOS versions, and a weekly report every Sunday.
+new RouterOS versions, a weekly report every Sunday - and hits on any of your own firewall rules you choose.
 
 Works on **RouterOS 7** (tested on 7.25.3). Nothing runs on a computer: the router talks to Telegram itself.
 
@@ -207,6 +207,41 @@ Within a minute your bot sends:
 ```
 
 **That's it.** From now on the router messages you by itself.
+
+---
+
+## Alerts from your own firewall rules (optional)
+
+Any firewall rule can send you a message. Turn on its logging with the log prefix `tg`:
+
+```
++----------------------------------------------------------------------------------+
+| WinBox / WebFig ... open the rule > Action tab > tick "Log",                     |
+|                     Log Prefix:  tg                                              |
+|                                                                                  |
+| Terminal .......... find the rule number:  /ip/firewall/filter/print             |
+|                     then (here rule 5):                                          |
++----------------------------------------------------------------------------------+
+```
+
+```
+/ip/firewall/filter/set 5 log=yes log-prefix="tg"
+```
+
+To see which rule it was, add a name after `tg-`, for example `log-prefix="tg-ssh"`:
+
+```
++----------------------------------------------------------------------------------+
+| Firewall (ssh): TCP from 203.0.113.7 to port 22 on ether1.                       |
++----------------------------------------------------------------------------------+
+```
+
+It works the same for rules in `/ip/firewall/raw`.
+
+* You get **one message per address an hour**, and at most 20 addresses an hour.
+* **Don't use it on catch-all rules** such as "drop everything from the internet": the internet scans
+  every router all day long. Use it on specific rules, like "block SSH from outside".
+* Setting a log prefix replaces the one the rule had. Every logged packet is also written to the router's log.
 
 ---
 
