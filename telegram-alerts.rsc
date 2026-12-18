@@ -388,7 +388,7 @@
 # Router changes: "<what> by <how>:<user>@<ip>/... (<command>)" -> "Router change: <what> (by <user> from <ip>)."
 :if (($out = "") && ($tp ~ "system") && ($m ~ " by ")) do={
     :local skip false
-    :if ($m ~ "/system script set (tg-config|tg-known-macs|tg-au-seen|tg-au-pending|tg-au-fwboot|tg-queue|tg-stats|tg-sendfails|tg-fw-seen) ") do={ :set skip true }
+    :if ($m ~ "/system script set (tg-config|tg-known-macs|tg-au-seen|tg-au-pending|tg-au-fwboot|tg-queue|tg-stats|tg-sendfails|tg-fw-seen|tg-usb-known) ") do={ :set skip true }
     :if ($m ~ "script:tg-") do={ :set skip true }
     :if ($m ~ "^[Rr]outer (was )?rebooted") do={ :set skip true }
     # The installer adding its own log rules.
@@ -444,7 +444,8 @@
 
 # ---------- USB devices: compare the hardware list every minute ----------
 /system/script/add name=tg-usb-watch policy=read,write,test comment="tg-alerts: USB device plugged in / removed" source={
-:global TgUsbKnown
+# The devices seen last time are kept in the script tg-usb-known: a scheduled script does not keep
+# global variables from one run to the next.
 :local now ""
 :foreach h in=[/system/resource/hardware/find where type=usb] do={
     :local n [/system/resource/hardware/get $h name]
@@ -452,12 +453,16 @@
         :set now ($now . [/system/resource/hardware/get $h vendor] . " " . $n . " [" . [/system/resource/hardware/get $h device-path] . "]\n")
     }
 }
-:if ([:typeof $TgUsbKnown] = "str") do={
+:local kid [/system/script/find name=tg-usb-known]
+:if ([:len $kid] = 0) do={
+    /system/script/add name=tg-usb-known policy=read comment="tg-alerts: USB devices seen last time" source=$now
+} else={
+    :local known [/system/script/get $kid source]
     :local s $now
     :local p [:find $s "\n"]
     :while ([:typeof $p] = "num") do={
         :local line [:pick $s 0 $p]
-        :if ([:typeof [:find $TgUsbKnown ($line . "\n")]] = "nil") do={
+        :if ([:typeof [:find $known ($line . "\n")]] = "nil") do={
             :local nm $line
             :if ([:typeof [:find $line " ["]] = "num") do={ :set nm [:pick $line 0 [:find $line " ["]] }
             :global TgMsg ("USB device plugged in: " . $nm . ".")
@@ -466,7 +471,7 @@
         :set s [:pick $s ($p + 1) [:len $s]]
         :set p [:find $s "\n"]
     }
-    :set s $TgUsbKnown
+    :set s $known
     :set p [:find $s "\n"]
     :while ([:typeof $p] = "num") do={
         :local line [:pick $s 0 $p]
@@ -479,8 +484,8 @@
         :set s [:pick $s ($p + 1) [:len $s]]
         :set p [:find $s "\n"]
     }
+    :if ($known != $now) do={ /system/script/set $kid source=$now }
 }
-:set TgUsbKnown $now
 }
 
 # ---------- heartbeat: lets the restart message say how long the router was off ----------
