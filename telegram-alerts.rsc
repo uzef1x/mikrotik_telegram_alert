@@ -50,6 +50,9 @@
 :if ([:len [/system/script/find name=tg-queue]] = 0) do={
     /system/script/add name=tg-queue policy=read comment="tg-alerts: messages waiting to be sent" source=""
 }
+:if ([:len [/system/script/find name=tg-sendfails]] = 0) do={
+    /system/script/add name=tg-sendfails policy=read comment="tg-alerts: failed sends of the first waiting message" source=""
+}
 :if ([:len [/system/script/find name=tg-stats]] = 0) do={
     /system/script/add name=tg-stats policy=read comment="tg-alerts: counts for the weekly report" source=("0,0,0,0," . [/system/clock/get date])
 }
@@ -90,20 +93,20 @@
 }
 
 /system/script/add name=tg-flush policy=read,write,test dont-require-permissions=yes comment="tg-alerts: send queued messages to Telegram (retried every minute)" source={
-:global TgFlushLock
-:global TgHeadFails
+# Only the tg-flush schedule runs this, once a minute; a run takes seconds.
+# Failed tries of the first waiting message are kept in tg-sendfails as "<its timestamp>|<tries>":
+# a scheduled script does not keep global variables from one run to the next.
 :local cfg [/system/script/get [find name=tg-config] source]
 :local bar [:find $cfg "|"]
-:if ([:typeof $TgHeadFails] != "num") do={ :set TgHeadFails 0 }
-:local go ([:typeof $bar] = "num")
-:if ([:typeof $TgFlushLock] = "time") do={
-    :if (([:timestamp] - $TgFlushLock) < 2m) do={ :set go false }
-}
-:if ($go) do={
+:if ([:typeof $bar] = "num") do={
     :local token [:pick $cfg 0 $bar]
     :local chat [:pick $cfg ($bar + 1) [:len $cfg]]
     :local qid [/system/script/find name=tg-queue]
-    :set TgFlushLock [:timestamp]
+    :local fid [/system/script/find name=tg-sendfails]
+    :if ([:len $fid] = 0) do={
+        /system/script/add name=tg-sendfails policy=read comment="tg-alerts: failed sends of the first waiting message" source=""
+        :set fid [/system/script/find name=tg-sendfails]
+    }
     :local more true
     :while ($more) do={
         # Line: <timestamp>|<local date HH:MM>|<text>. A message that had to wait starts with the time it happened.
@@ -116,7 +119,8 @@
             :local text $line
             :local b1 [:find $line "|"]
             :local b2
-            :if ([:typeof $b1] = "num") do={ :set b2 [:find $line "|" $b1] }
+            :local key $line
+            :if ([:typeof $b1] = "num") do={ :set b2 [:find $line "|" $b1]; :set key [:pick $line 0 $b1] }
             :if ([:typeof $b2] = "num") do={
                 :set text [:pick $line ($b2 + 1) [:len $line]]
                 :do {
@@ -133,19 +137,27 @@
                 } on-error={}
                 :if ($ok) do={
                     :set drop true
-                    :set TgHeadFails 0
-                    :set TgFlushLock [:timestamp]
                 } else={
                     :set more false
                     :local online false
                     :do { :resolve "api.telegram.org"; :set online true } on-error={}
                     :if ($online) do={
-                        :set TgHeadFails ($TgHeadFails + 1)
-                        :if ($TgHeadFails = 1) do={ :log warning "tg-alerts: Telegram refused a message - check the bot token and chat id in tg-config" }
-                        :if ($TgHeadFails >= 10) do={
+                        :local fails 0
+                        :local fs [/system/script/get $fid source]
+                        :local fb [:find $fs "|"]
+                        :if ([:typeof $fb] = "num") do={
+                            :if ([:pick $fs 0 $fb] = $key) do={
+                                :local n [:tonum [:pick $fs ($fb + 1) [:len $fs]]]
+                                :if ([:typeof $n] = "num") do={ :set fails $n }
+                            }
+                        }
+                        :set fails ($fails + 1)
+                        :if ($fails = 1) do={ :log warning "tg-alerts: Telegram refused a message - check the bot token and chat id in tg-config" }
+                        :if ($fails >= 10) do={
                             :log error ("tg-alerts: dropped a message Telegram kept refusing: " . $text)
                             :set drop true
-                            :set TgHeadFails 0
+                        } else={
+                            /system/script/set $fid source=($key . "|" . $fails)
                         }
                     }
                 }
@@ -157,7 +169,6 @@
             }
         }
     }
-    :set TgFlushLock
 }
 }
 
@@ -285,7 +296,7 @@
 # Router changes: "<what> by <how>:<user>@<ip>/... (<command>)" -> "Router change: <what> (by <user> from <ip>)."
 :if (($out = "") && ($tp ~ "system") && ($m ~ " by ")) do={
     :local skip false
-    :if ($m ~ "/system script set (tg-config|tg-known-macs|tg-au-seen|tg-au-pending|tg-au-fwboot|tg-queue|tg-stats) ") do={ :set skip true }
+    :if ($m ~ "/system script set (tg-config|tg-known-macs|tg-au-seen|tg-au-pending|tg-au-fwboot|tg-queue|tg-stats|tg-sendfails) ") do={ :set skip true }
     :if ($m ~ "script:tg-") do={ :set skip true }
     :if ($m ~ "^[Rr]outer (was )?rebooted") do={ :set skip true }
     # The installer adding its own log rules.
@@ -542,7 +553,6 @@
                     /system/script/set $fwId source=($fwNew . $n)
                     :global TgMsg "Restarting once more to finish the update, back in about 2 minutes."
                     /system/script/run tg-notify
-                    /system/script/run tg-flush
                     :local w 0
                     :while (([:len [/system/script/get [find name=tg-queue] source]] > 0) && ($w < 90)) do={ :delay 1s; :set w ($w + 1) }
                     /system/reboot
@@ -664,7 +674,6 @@
                 /system/script/set $pendId source=($installed . "|" . $latest)
                 :global TgMsg ("Updating RouterOS to " . $latest . " now, back in about 2 minutes. No \"Update done\" message within 15 minutes = something went wrong.")
                 /system/script/run tg-notify
-                /system/script/run tg-flush
                 :local w 0
                 :while (([:len [/system/script/get [find name=tg-queue] source]] > 0) && ($w < 90)) do={ :delay 1s; :set w ($w + 1) }
                 :do {
