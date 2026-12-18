@@ -11,10 +11,12 @@
 +----------------------------------------------------------+
 ```
 
-Short Telegram messages from your MikroTik router whenever something happens.
-One file to import on the router. No computer, server or extra package needed: the router talks to Telegram directly.
+Your MikroTik router sends you a short Telegram message when something happens:
+failed logins, logins, new devices on the network, router users and passwords, SSH keys,
+any setting change, cables plugged or unplugged, USB devices, power cuts and restarts,
+new RouterOS versions, and a weekly report every Sunday.
 
-**RouterOS 7** - tested on **7.25.3**.
+Works on **RouterOS 7** (tested on 7.25.3). Nothing runs on a computer: the router talks to Telegram itself.
 
 ```
 +----------------------------------------------------------+
@@ -22,14 +24,14 @@ One file to import on the router. No computer, server or extra package needed: t
 |----------------------------------------------------------|
 |  Telegram alerts installed on MyRouter.          09:12   |
 |                                                          |
-|  New device joined: Phone, 192.168.88.23 (MAC            |
+|  New device joined: Phone, 192.168.1.23 (MAC             |
 |  AA:BB:CC:00:00:02).                             18:40   |
 |                                                          |
-|  Failed router login: admin from 192.168.88.50           |
-|  (web interface).                                21:03   |
+|  Failed router login: admin from 192.168.1.50            |
+|  (Winbox).                                       21:03   |
 |                                                          |
 |  Router change: system identity changed (by              |
-|  admin from 192.168.88.10).                      21:05   |
+|  admin from 192.168.1.10).                       21:05   |
 |                                                          |
 |  Cable unplugged: port 1 (internet).             22:17   |
 |                                                          |
@@ -43,133 +45,214 @@ One file to import on the router. No computer, server or extra package needed: t
 +----------------------------------------------------------+
 ```
 
-## What you get a message for
+---
 
-| Event | Example |
-|---|---|
-| Failed login (web, Winbox, API, SSH) | `Failed router login: admin from 192.168.88.50 (web interface).` |
-| Login other than SSH | `Router login: admin from 192.168.88.10 (Winbox).` |
-| New device on the network | `New device joined: Phone, 192.168.88.23 (MAC AA:BB:CC:00:00:02).` |
-| Router users, passwords, SSH keys | `New router user: bob (by admin from 192.168.88.10).` |
-| Any router setting change | `Router change: filter rule changed (by admin from 192.168.88.10).` |
-| Cable plugged / unplugged | `Cable plugged in: port 1 (internet) (1Gbps).` |
-| USB device plugged / removed | `USB device plugged in: <name>.` |
-| Power cut or restart | `Router back online, was off for 5 hours 30 minutes.` |
-| New RouterOS version | `RouterOS 7.25.3 is out (you have 7.25.2).` |
-| Weekly report (Sunday 04:05) | `Weekly report: all OK, up 6 days. ...` |
-
-A message that had to wait (for example during an internet outage) is sent later and starts with the time it happened.
-
-## Setup
-
-**1. Create a bot.** In Telegram, message **@BotFather**, send `/newbot`, and copy the **bot token**.
-
-**2. Find your chat id.** Send your new bot any message, then open this in a browser (with your token):
+## The 5 steps
 
 ```
-https://api.telegram.org/bot<BOT_TOKEN>/getUpdates
+ +---------+    +---------+    +---------+    +---------+    +---------+
+ |    1    |    |    2    |    |    3    |    |    4    |    |    5    |
+ | Create  |--->|  Find   |--->| Update  |--->| Install |--->| Connect |
+ | the bot |    | chat id |    | RouterOS|    |         |    | the bot |
+ +---------+    +---------+    +---------+    +---------+    +---------+
+   Telegram       browser        router         router         router
 ```
 
-Copy the number after `"chat":{"id":`
+```
++--------------------------------------------------------------+
+|  ROUTER COMMANDS go into your router's terminal.             |
+|  Use whatever you normally manage the router with:           |
+|                                                              |
+|    WinBox ............ click "New Terminal"                  |
+|    WebFig ............ click "Terminal"                      |
+|    SSH ............... log in - you are in the terminal      |
+|                                                              |
+|  Log in with a user in the "full" group.                     |
+|  Paste each command, press Enter, wait for it to finish.     |
++--------------------------------------------------------------+
+```
 
-**3. Update RouterOS first.** In the router's Terminal:
+---
+
+## Step 1 - Create the bot
+
+1. In Telegram, search for **@BotFather** and open it.
+2. Send it: `/newbot`
+3. It asks for a **name** (anything, e.g. `My Router`), then a **username** that ends in `bot`
+   (e.g. `my_router_alerts_bot`).
+4. BotFather answers with your **bot token**. It looks like this:
+
+```
+   123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11
+   \_______________________________________/
+                 your BOT TOKEN
+```
+
+Keep the token secret: anyone who has it can send messages as your bot.
+
+---
+
+## Step 2 - Find your chat id
+
+1. Open your new bot in Telegram (BotFather's answer has a link to it) and press **Start**,
+   or send it any message.
+2. In any web browser, open this address, with your token in place of `BOT_TOKEN`:
+
+```
+https://api.telegram.org/botBOT_TOKEN/getUpdates
+```
+
+&nbsp;&nbsp;&nbsp;&nbsp;The word `bot` stays in front of the token, with no space. With the example token from step 1:
+
+```
+https://api.telegram.org/bot123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11/getUpdates
+```
+
+3. The page shows a block of text. Find `"chat":{"id":` - the number right after it is your **chat id**:
+
+```
+ ... "chat":{"id":123456789,"first_name":"Anna","type":"private"} ...
+                 ^^^^^^^^^
+                 your CHAT ID
+```
+
+&nbsp;&nbsp;&nbsp;&nbsp;Some browsers show this as a tree instead: open `result` > `0` > `message` > `chat` > `id`.<br>
+&nbsp;&nbsp;&nbsp;&nbsp;If the id starts with a minus sign (a group chat), copy the minus too.<br>
+&nbsp;&nbsp;&nbsp;&nbsp;The page shows only `{"ok":true,"result":[]}`? Send your bot another message and reload the page.
+
+---
+
+## Step 3 - Update RouterOS
+
+Router command:
 
 ```
 /system/package/update/check-for-updates
 ```
 
-If it says *New version is available*, run this (the router restarts):
+Look at the last line, `status:`
+
+```
++----------------------------------------------------------------------------------+
+| status: System is already up to date    -->  go to step 4                        |
+|                                                                                  |
+| status: New version is available        -->  run the command below               |
++----------------------------------------------------------------------------------+
+```
 
 ```
 /system/package/update/install
 ```
 
-**4. Install.** Download [`telegram-alerts.rsc`](telegram-alerts.rsc) (or **Code > Download ZIP** on this page).
-In WebFig open **Files**, upload it, then in Terminal:
+The router downloads the update and restarts. Wait until it is back, connect again, and go to step 4.
+
+---
+
+## Step 4 - Install
+
+Router commands - paste both lines:
 
 ```
+/tool/fetch check-certificate=yes url="https://raw.githubusercontent.com/uzef1x/mikrotik_telegram_alert/main/telegram-alerts.rsc"
 /import file-name=telegram-alerts.rsc
 ```
 
-**5. Set your bot** (your token and chat id, no spaces):
+You should see:
+
+```
++----------------------------------------------------------------------------------+
+|     status: finished                                                             |
+|       code: 200                                                                  |
+| ...                                                                              |
+| Installing Telegram alerts...                                                    |
+| Done. Now set your bot:  /system/script/set [find name=tg-config] source=...     |
+| Script file loaded and executed successfully                                     |
++----------------------------------------------------------------------------------+
+```
+
+**The download fails?** Get the file onto the router another way, then run only the `/import` line:
+
+```
++----------------------------------------------------------------------------------+
+| 1. On this page open  telegram-alerts.rsc  and use the download button.          |
+| 2. Copy it to the router's Files:                                                |
+|      WinBox ....... drag the file into the Files window                          |
+|      WebFig ....... Files, then Upload                                           |
+|      SSH .......... scp telegram-alerts.rsc USER@ROUTER:                         |
++----------------------------------------------------------------------------------+
+```
+
+---
+
+## Step 5 - Connect the bot
+
+Router command, with **your** token and chat id from steps 1 and 2:
 
 ```
 /system/script/set [find name=tg-config] source="BOT_TOKEN|CHAT_ID"
 ```
 
-Within a minute you get **"Telegram alerts installed on <your router>."**
-
-> **Keep your token private.** The command above, token included, is saved in the router's own log
-> (that log line is not sent as an alert). The token stays in the router's settings, so `/export`
-> output and backup files contain it. Remove it before you post an export anywhere.
-
-## Optional extras (off by default)
-
-**Block an IP for 1 day after 3 failed logins.** Test it from a phone, *not* from the computer you
-manage the router from, or you lock yourself out for a day.
+Keep the quotes and the `|` between them, no spaces. With the example values:
 
 ```
-/ip/firewall/filter/enable [find comment="tg-alerts: login block"]
+/system/script/set [find name=tg-config] source="123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11|123456789"
 ```
 
-**Install RouterOS updates automatically** - Sundays 04:10, once a version is a week old,
-with a message before and after:
+Within a minute your bot sends:
 
 ```
-/system/scheduler/enable tg-auto-update
-/system/routerboard/settings/set auto-upgrade=yes
++----------------------------------------------------------------------------------+
+| Telegram alerts installed on <your router name>.                                 |
++----------------------------------------------------------------------------------+
 ```
 
-## Updating
+**That's it.** From now on the router messages you by itself.
 
-Download the new `telegram-alerts.rsc` and import it again. It updates in place and keeps your bot
-settings, the list of known devices, and your on/off choices above.
+---
 
 ## No message?
 
-* Check the token and chat id, then import `telegram-alerts.rsc` again to resend the test message.
-* In **Log**, `tg-alerts: Telegram refused a message - check the bot token and chat id in tg-config`
-  means Telegram did not accept the token or chat id.
-
-## Uninstall
-
-Upload [`telegram-alerts-uninstall.rsc`](telegram-alerts-uninstall.rsc), then:
+Router command - shows what the alerts logged:
 
 ```
+/log/print where topics~"script" and message~"^tg-alerts"
+```
+
+```
++----------------------------------------------------------------------------------+
+| tg-alerts: Telegram refused a message - check the bot token and chat id          |
+|                                                                                  |
+| --> The token or chat id is wrong. Do step 5 again with the right values.        |
++----------------------------------------------------------------------------------+
+```
+
+To send a new test message at any time:
+
+```
+/import file-name=telegram-alerts.rsc
+```
+
+> **Keep the token private.** The step 5 command is saved in the router's own log (that log line is
+> not sent anywhere). The token stays in the router's settings, so `/export` output and backup files
+> contain it: remove it before you share an export with anyone.
+
+---
+
+## Update to a newer version
+
+Do **step 4** again. Your bot, the list of known devices and your settings stay. You see
+`Done. Your bot is already set - a test message is on its way.`
+
+---
+
+## Remove everything
+
+Router commands:
+
+```
+/tool/fetch check-certificate=yes url="https://raw.githubusercontent.com/uzef1x/mikrotik_telegram_alert/main/telegram-alerts-uninstall.rsc"
 /import file-name=telegram-alerts-uninstall.rsc
+/file/remove [find name~"^telegram-alerts"]
 ```
 
-It removes everything the installer added.
-
-## How it works
-
-```
- +--------------------+
- | router log         |--+
- | logins, changes,   |  |
- | cables, SSH keys   |  |
- +--------------------+  |     +------------+               +----------+
- | new DHCP device    |--+---->|  tg-queue  |--- tg-flush ->| Telegram |
- +--------------------+  |     +------------+  every minute +----------+
- | schedules: boot,   |  |     kept across     retries while
- | USB, updates,      |--+     restarts        offline
- | weekly report      |
- +--------------------+
-```
-
-* **Log rules** pass logins, failed logins, cable changes, SSH keys and setting changes to the scripts
-  `tg-log-alert` and `tg-login-failure`.
-* The **DHCP server** reports new devices to `tg-new-device`; devices it has seen before stay quiet.
-* **Messages wait in `tg-queue`**, which survives restarts and internet outages. `tg-flush` sends them
-  once a minute. A message Telegram keeps refusing is dropped after 10 tries and written to the log.
-* **"Was off for N minutes"** comes from a still-alive time saved every 15 minutes (`tg-alive.txt`)
-  and NTP time sync, which the installer turns on if it is off.
-* Everything the installer adds is named `tg-...` or commented `tg-alerts`. The two logging actions are
-  `tgalert` and `tgloginfail` (RouterOS allows only letters and numbers there).
-
-## Files
-
-| File | What it is |
-|---|---|
-| [`telegram-alerts.rsc`](telegram-alerts.rsc) | The installer. Safe to import again. |
-| [`telegram-alerts-uninstall.rsc`](telegram-alerts-uninstall.rsc) | Removes everything. |
+You should see `Telegram alerts removed.` Everything the installer added is gone.

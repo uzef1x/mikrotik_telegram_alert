@@ -2,7 +2,8 @@
 # Tested on RouterOS 7.25.3. On a RouterOS too old for it, it stops before changing anything.
 # Safe to import again: it updates in place and keeps your bot settings and your on/off choices below.
 #
-#   1. Upload this file (WebFig > Files) and run in Terminal:   /import file-name=telegram-alerts.rsc
+#   1. Get this file onto the router (README.md shows how) and run in its terminal:
+#        /import file-name=telegram-alerts.rsc
 #   2. Set your bot (token and chat id from Telegram):
 #        /system/script/set [find name=tg-config] source="BOT_TOKEN|CHAT_ID"
 #      Within a minute you get "Telegram alerts installed".
