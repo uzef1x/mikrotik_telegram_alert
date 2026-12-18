@@ -230,13 +230,22 @@ Router command - shows what the alerts logged:
 
 ```
 +----------------------------------------------------------------------------------+
-| tg-alerts: Telegram refused a message - check the bot token and chat id          |
+| tg-alerts: Telegram refused a message (error 401)     - or error 404             |
+| --> The bot token is wrong. Do step 4 again with the right token.                |
 |                                                                                  |
-| --> The token or chat id is wrong. Do step 4 again with the right values.        |
+| tg-alerts: Telegram refused a message (error 400)                                |
+| --> The chat id is wrong. Do step 4 again with the right chat id.                |
+|                                                                                  |
+| tg-alerts: Telegram refused a message (error 403)                                |
+| --> The bot may not write to you. Open the bot in Telegram and press Start.      |
+|                                                                                  |
+| tg-alerts: sending failed (...) - messages wait and are retried every minute     |
+| --> The router could not get through to Telegram; the brackets say why.          |
+|     Nothing is lost: the messages go out as soon as it gets through.             |
 +----------------------------------------------------------------------------------+
 ```
 
-To send a new test message at any time:
+A refused message is tried once a minute and dropped after 10 tries. After a fix, send a test message:
 
 ```
 /import file-name=telegram-alerts.rsc

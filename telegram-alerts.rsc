@@ -96,8 +96,10 @@
 
 /system/script/add name=tg-flush policy=read,write,test dont-require-permissions=yes comment="tg-alerts: send queued messages to Telegram (retried every minute)" source={
 # Only the tg-flush schedule runs this, once a minute; a run takes seconds.
-# Failed tries of the first waiting message are kept in tg-sendfails as "<its timestamp>|<tries>":
+# State of the first waiting message is kept in tg-sendfails as "<its timestamp>|<refusals>|<1 if 'sending failed' was logged>":
 # a scheduled script does not keep global variables from one run to the next.
+# Telegram refused it (HTTP 4xx except 429): retried each minute, dropped after 10 refusals.
+# Any other failure (no connection, timeout, certificate, Telegram busy): it waits, however long that takes.
 :local cfg [/system/script/get [find name=tg-config] source]
 :local bar [:find $cfg "|"]
 :if ([:typeof $bar] = "num") do={
@@ -132,36 +134,57 @@
             :local drop false
             :if ([:len $text] = 0) do={ :set drop true } else={
                 :local data [:serialize to=json {"chat_id"=$chat; "text"=$text}]
-                :local ok false
-                :do {
+                :local err ""
+                :onerror e in={
                     /tool/fetch url=("https://api.telegram.org/bot" . $token . "/sendMessage") http-method=post http-header-field="Content-Type: application/json" http-data=$data check-certificate=yes output=none
-                    :set ok true
-                } on-error={}
-                :if ($ok) do={
+                } do={ :set err [:tostr $e] }
+                :if ([:len $err] = 0) do={
                     :set drop true
                 } else={
                     :set more false
-                    :local online false
-                    :do { :resolve "api.telegram.org"; :set online true } on-error={}
-                    :if ($online) do={
-                        :local fails 0
-                        :local fs [/system/script/get $fid source]
-                        :local fb [:find $fs "|"]
-                        :if ([:typeof $fb] = "num") do={
-                            :if ([:pick $fs 0 $fb] = $key) do={
-                                :local n [:tonum [:pick $fs ($fb + 1) [:len $fs]]]
-                                :if ([:typeof $n] = "num") do={ :set fails $n }
+                    # Telegram's answer code, if it answered: "Status 403, Forbidden" or "ERROR parsing http: 401 ...".
+                    :local code ""
+                    :local p [:find $err "Status "]
+                    :if ([:typeof $p] = "num") do={ :set code [:pick $err ($p + 7) ($p + 10)] } else={
+                        :set p [:find $err "http: "]
+                        :if ([:typeof $p] = "num") do={ :set code [:pick $err ($p + 6) ($p + 9)] }
+                    }
+                    :local fails 0
+                    :local said 0
+                    :local fs [/system/script/get $fid source]
+                    :local fb [:find $fs "|"]
+                    :if ([:typeof $fb] = "num") do={
+                        :if ([:pick $fs 0 $fb] = $key) do={
+                            :local rest [:pick $fs ($fb + 1) [:len $fs]]
+                            :local fb2 [:find $rest "|"]
+                            :if ([:typeof $fb2] = "num") do={
+                                :if ([:pick $rest ($fb2 + 1) [:len $rest]] = "1") do={ :set said 1 }
+                                :set rest [:pick $rest 0 $fb2]
                             }
-                        }
-                        :set fails ($fails + 1)
-                        :if ($fails = 1) do={ :log warning "tg-alerts: Telegram refused a message - check the bot token and chat id in tg-config" }
-                        :if ($fails >= 10) do={
-                            :log error ("tg-alerts: dropped a message Telegram kept refusing: " . $text)
-                            :set drop true
-                        } else={
-                            /system/script/set $fid source=($key . "|" . $fails)
+                            :local n [:tonum $rest]
+                            :if ([:typeof $n] = "num") do={ :set fails $n }
                         }
                     }
+                    :if (($code ~ "^4[0-9][0-9]\$") && ($code != "429")) do={
+                        :set fails ($fails + 1)
+                        :if ($fails = 1) do={ :log warning ("tg-alerts: Telegram refused a message (error " . $code . ")") }
+                        :if ($fails >= 10) do={
+                            :log error ("tg-alerts: dropped a message Telegram kept refusing (error " . $code . "): " . $text)
+                            :set drop true
+                        }
+                    } else={
+                        :if ($said = 0) do={
+                            :local why $err
+                            :if ([:pick $why 0 9] = "failure: ") do={ :set why [:pick $why 9 [:len $why]] }
+                            :local pp [:find $why " (/tool/fetch"]
+                            :if ([:typeof $pp] = "num") do={ :set why [:pick $why 0 $pp] }
+                            :log warning ("tg-alerts: sending failed (" . $why . ") - messages wait and are retried every minute")
+                            :set said 1
+                        }
+                    }
+                    # Written only when something changed, so a long outage does not rewrite it every minute.
+                    :local st ($key . "|" . $fails . "|" . $said)
+                    :if ((!$drop) && ($st != $fs)) do={ /system/script/set $fid source=$st }
                 }
             }
             # Remove the line, unless the queue changed meanwhile (then the loop looks again).
