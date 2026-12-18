@@ -67,7 +67,8 @@ Works on **RouterOS 7** (tested on 7.25.3). Nothing runs on a computer: the rout
 |    WebFig ............ click "Terminal"                      |
 |    SSH ............... log in - you are in the terminal      |
 |                                                              |
-|  Log in with a user in the "full" group.                     |
+|  Log in as an administrator (for example the "admin"         |
+|  user): the installer needs full rights.                     |
 |  Paste each command, press Enter, wait for it to finish.     |
 +--------------------------------------------------------------+
 ```
