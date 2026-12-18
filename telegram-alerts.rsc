@@ -420,15 +420,13 @@
             :local sl [:find $who "/"]
             :if ([:typeof $sl] = "num") do={ :set who [:pick $who 0 $sl] }
         }
-        # RouterOS logs "()" instead of the details when a password or other secret was set.
-        :local secret ([:pick $m ([:len $m] - 2) [:len $m]] = "()")
+        # RouterOS logs "()" instead of the command both when a password or other secret is set and when a
+        # setting is cleared, so the message does not say which.
         :set out ("Router change: " . $what)
-        :if ($secret) do={ :set out ("Password or secret changed: " . $what) }
         :if ($what ~ "^user .+ added\$") do={ :set out ("New router user: " . [:pick $what 5 ([:len $what] - 6)]) }
         :if ($what ~ "^user .+ removed\$") do={ :set out ("Router user removed: " . [:pick $what 5 ([:len $what] - 8)]) }
         :if ($what ~ "^user .+ changed\$") do={
             :set out ("Router user changed: " . [:pick $what 5 ([:len $what] - 8)])
-            :if ($secret) do={ :set out ("Password changed for router user " . [:pick $what 5 ([:len $what] - 8)]) }
         }
         :if ($what ~ "ssh-key removed") do={ :set out "SSH key removed" }
         :set out ($out . " (by " . $who . ").")
