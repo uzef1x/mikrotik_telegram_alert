@@ -12,11 +12,11 @@
 ```
 
 Your MikroTik router sends you a short Telegram message when something happens:
-failed logins, logins, new devices on the network, router users and passwords, SSH keys,
+failed logins, logins, new devices on the network, router users, SSH keys,
 any setting change, cables plugged or unplugged, USB devices, power cuts and restarts,
 new RouterOS versions, a weekly report every Sunday - and hits on any of your own firewall rules you choose.
 
-Works on **RouterOS 7** (tested on 7.25.3). Nothing runs on a computer: the router talks to Telegram itself.
+Needs **RouterOS 7.19 or newer** (tested on 7.25.3). Nothing runs on a computer: the router talks to Telegram itself.
 
 ```
 +----------------------------------------------------------+
@@ -47,15 +47,15 @@ Works on **RouterOS 7** (tested on 7.25.3). Nothing runs on a computer: the rout
 
 ---
 
-## The 5 steps
+## The 4 steps
 
 ```
- +---------+    +---------+    +---------+    +---------+    +---------+
- |    1    |    |    2    |    |    3    |    |    4    |    |    5    |
- | Create  |--->|  Find   |--->| Update  |--->| Install |--->| Connect |
- | the bot |    | chat id |    | RouterOS|    |         |    | the bot |
- +---------+    +---------+    +---------+    +---------+    +---------+
-   Telegram       browser        router         router         router
+ +---------+    +---------+    +---------+    +---------+
+ |    1    |    |    2    |    |    3    |    |    4    |
+ | Create  |--->|  Find   |--->| Install |--->| Connect |
+ | the bot |    | chat id |    |         |    | the bot |
+ +---------+    +---------+    +---------+    +---------+
+   Telegram       browser        router         router
 ```
 
 ```
@@ -123,33 +123,7 @@ https://api.telegram.org/bot123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11/getUpdates
 
 ---
 
-## Step 3 - Update RouterOS
-
-Router command:
-
-```
-/system/package/update/check-for-updates
-```
-
-Look at the last line, `status:`
-
-```
-+----------------------------------------------------------------------------------+
-| status: System is already up to date    -->  go to step 4                        |
-|                                                                                  |
-| status: New version is available        -->  run the command below               |
-+----------------------------------------------------------------------------------+
-```
-
-```
-/system/package/update/install
-```
-
-The router downloads the update and restarts. Wait until it is back, connect again, and go to step 4.
-
----
-
-## Step 4 - Install
+## Step 3 - Install
 
 Router commands - paste both lines:
 
@@ -185,7 +159,7 @@ You should see:
 
 ---
 
-## Step 5 - Connect the bot
+## Step 4 - Connect the bot
 
 Router command, with **your** token and chat id from steps 1 and 2:
 
@@ -258,7 +232,7 @@ Router command - shows what the alerts logged:
 +----------------------------------------------------------------------------------+
 | tg-alerts: Telegram refused a message - check the bot token and chat id          |
 |                                                                                  |
-| --> The token or chat id is wrong. Do step 5 again with the right values.        |
+| --> The token or chat id is wrong. Do step 4 again with the right values.        |
 +----------------------------------------------------------------------------------+
 ```
 
@@ -268,7 +242,7 @@ To send a new test message at any time:
 /import file-name=telegram-alerts.rsc
 ```
 
-> **Keep the token private.** The step 5 command is saved in the router's own log (that log line is
+> **Keep the token private.** The step 4 command is saved in the router's own log (that log line is
 > not sent anywhere). The token stays in the router's settings, so `/export` output and backup files
 > contain it: remove it before you share an export with anyone.
 
@@ -276,7 +250,7 @@ To send a new test message at any time:
 
 ## Update to a newer version
 
-Do **step 4** again. Your bot, the list of known devices and your settings stay. You see
+Do **step 3** again. Your bot, the list of known devices and your settings stay. You see
 `Done. Your bot is already set - a test message is on its way.`
 
 ---
