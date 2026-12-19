@@ -33,7 +33,7 @@
 /system/logging/remove [find where action~"^tg(alert|loginfail)\$"]
 /system/logging/action/remove [find where name~"^tg(alert|loginfail)\$"]
 /system/scheduler/remove [find where name~"^tg-" and name!="tg-auto-update"]
-/system/script/remove [find where name~"^tg-" and name!="tg-config" and name!="tg-known-macs" and name!="tg-au-seen" and name!="tg-au-pending" and name!="tg-au-fwboot" and name!="tg-queue" and name!="tg-stats"]
+/system/script/remove [find where name~"^tg-" and name!="tg-config" and name!="tg-known-macs" and name!="tg-au-seen" and name!="tg-au-pending" and name!="tg-au-fwboot" and name!="tg-queue" and name!="tg-stats" and !(name~"^tg-msg-")]
 
 # ---------- settings and state (kept in scripts that are never run, so they survive restarts) ----------
 :if ([:len [/system/script/find name=tg-config]] = 0) do={
@@ -49,8 +49,30 @@
 }
 # Messages waiting to be sent, and the weekly counts. They are kept here, not in global variables:
 # after a restart, scripts started by the log cannot see the globals of the other scripts.
-:if ([:len [/system/script/find name=tg-queue]] = 0) do={
-    /system/script/add name=tg-queue policy=read comment="tg-alerts: messages waiting to be sent" source=""
+# Each waiting message is its own script tg-msg-<time in ns> (see tg-notify). An older version kept them as
+# lines of one script, tg-queue: move those over, in order.
+:if ([:len [/system/script/find name=tg-queue]] > 0) do={
+    :local q [/system/script/get [find name=tg-queue] source]
+    :local base [:tonsec [:timestamp]]
+    :local i 0
+    :while ([:len $q] > 0) do={
+        :local nl [:find $q "\n"]
+        :local line $q
+        :if ([:typeof $nl] = "num") do={ :set line [:pick $q 0 $nl]; :set q [:pick $q ($nl + 1) [:len $q]] } else={ :set q "" }
+        :if ([:pick $line ([:len $line] - 1) [:len $line]] = "\r") do={ :set line [:pick $line 0 ([:len $line] - 1)] }
+        :if ([:len $line] > 0) do={
+            :local n ($base + $i)
+            :do { :set n [:tonsec [:totime [:pick $line 0 [:find $line "|"]]]] } on-error={}
+            :local done false
+            :for k from=0 to=20 do={
+                :if (!$done) do={
+                    :onerror x in={ /system/script/add name=("tg-msg-" . ($n + $k)) policy=read comment="tg-alerts: message waiting to be sent" source=$line; :set done true } do={}
+                }
+            }
+            :set i ($i + 1)
+        }
+    }
+    /system/script/remove [find name=tg-queue]
 }
 :if ([:len [/system/script/find name=tg-sendfails]] = 0) do={
     /system/script/add name=tg-sendfails policy=read comment="tg-alerts: failed sends of the first waiting message" source=""
@@ -71,14 +93,31 @@
     :set nl [:find $msg "\n"]
 }
 :log warning ("ALERT: " . $msg)
-# One line per message in the script tg-queue; at most 30 wait, the oldest is dropped first.
-:local qid [/system/script/find name=tg-queue]
-:local q [/system/script/get $qid source]
-:local n 0
-:local p [:find $q "\n"]
-:while ([:typeof $p] = "num") do={ :set n ($n + 1); :set p [:find $q "\n" $p] }
-:if ($n >= 30) do={ :set q [:pick $q ([:find $q "\n"] + 1) [:len $q]] }
-/system/script/set $qid source=($q . [:tostr [:timestamp]] . "|" . [/system/clock/get date] . " " . [:pick [/system/clock/get time] 0 5] . "|" . $msg . "\n")
+# Each waiting message is its own script tg-msg-<time in ns>: adding a script cannot overwrite another message,
+# the way two alerts editing one shared list at the same moment could. At most 30 wait; the oldest is dropped.
+:local ts [:timestamp]
+:local line ([:tostr $ts] . "|" . [/system/clock/get date] . " " . [:pick [/system/clock/get time] 0 5] . "|" . $msg)
+:local waiting [/system/script/find where name~"^tg-msg-"]
+:if ([:len $waiting] >= 30) do={
+    :local old ""
+    :local oldN 0
+    :foreach s in=$waiting do={
+        :local nm [/system/script/get $s name]
+        :local v [:tonum [:pick $nm 7 [:len $nm]]]
+        :if ([:typeof $v] = "num") do={
+            :if (($old = "") || ($v < $oldN)) do={ :set old $nm; :set oldN $v }
+        }
+    }
+    :if ($old != "") do={ :do { /system/script/remove [find name=$old] } on-error={} }
+}
+:local n [:tonsec $ts]
+:local done false
+:for k from=0 to=20 do={
+    :if (!$done) do={
+        :onerror x in={ /system/script/add name=("tg-msg-" . ($n + $k)) policy=read comment="tg-alerts: message waiting to be sent" source=$line; :set done true } do={}
+    }
+}
+:if (!$done) do={ :log error ("tg-alerts: could not keep a message to send: " . $msg) }
 # Sent by the tg-flush schedule within a minute. One sender only, so nothing is sent twice.
 }
 
@@ -96,7 +135,7 @@
 
 /system/script/add name=tg-flush policy=read,write,test dont-require-permissions=yes comment="tg-alerts: send queued messages to Telegram (retried every minute)" source={
 # Only the tg-flush schedule runs this, once a minute; a run takes seconds.
-# State of the first waiting message is kept in tg-sendfails as "<its timestamp>|<refusals>|<1 if 'sending failed' was logged>":
+# State of the first waiting message is kept in tg-sendfails as "<its script name>|<refusals>|<1 if 'sending failed' was logged>":
 # a scheduled script does not keep global variables from one run to the next.
 # Telegram refused it (HTTP 4xx except 429): retried each minute, dropped after 10 refusals.
 # Any other failure (no connection, timeout, certificate, Telegram busy): it waits, however long that takes.
@@ -105,7 +144,6 @@
 :if ([:typeof $bar] = "num") do={
     :local token [:pick $cfg 0 $bar]
     :local chat [:pick $cfg ($bar + 1) [:len $cfg]]
-    :local qid [/system/script/find name=tg-queue]
     :local fid [/system/script/find name=tg-sendfails]
     :if ([:len $fid] = 0) do={
         /system/script/add name=tg-sendfails policy=read comment="tg-alerts: failed sends of the first waiting message" source=""
@@ -113,18 +151,26 @@
     }
     :local more true
     :while ($more) do={
-        # Line: <timestamp>|<local date HH:MM>|<text>. A message that had to wait starts with the time it happened.
-        :local q [/system/script/get $qid source]
-        :local e [:find $q "\n"]
-        :if ([:typeof $e] != "num") do={ :set more false } else={
-            :local head [:pick $q 0 ($e + 1)]
-            :local line [:pick $q 0 $e]
+        # The oldest waiting message: scripts tg-msg-<time in ns>, each holding <timestamp>|<local date HH:MM>|<text>.
+        # A message that had to wait starts with the time it happened.
+        :local best ""
+        :local bestN 0
+        :foreach s in=[/system/script/find where name~"^tg-msg-"] do={
+            :local nm [/system/script/get $s name]
+            :local v [:tonum [:pick $nm 7 [:len $nm]]]
+            :if ([:typeof $v] = "num") do={
+                :if (($best = "") || ($v < $bestN)) do={ :set best $nm; :set bestN $v }
+            }
+        }
+        :if ($best = "") do={ :set more false } else={
+            :local line [/system/script/get [find name=$best] source]
+            :if ([:pick $line ([:len $line] - 1) [:len $line]] = "\n") do={ :set line [:pick $line 0 ([:len $line] - 1)] }
             :if ([:pick $line ([:len $line] - 1) [:len $line]] = "\r") do={ :set line [:pick $line 0 ([:len $line] - 1)] }
             :local text $line
             :local b1 [:find $line "|"]
             :local b2
-            :local key $line
-            :if ([:typeof $b1] = "num") do={ :set b2 [:find $line "|" $b1]; :set key [:pick $line 0 $b1] }
+            :local key $best
+            :if ([:typeof $b1] = "num") do={ :set b2 [:find $line "|" $b1] }
             :if ([:typeof $b2] = "num") do={
                 :set text [:pick $line ($b2 + 1) [:len $line]]
                 :do {
@@ -187,10 +233,10 @@
                     :if ((!$drop) && ($st != $fs)) do={ /system/script/set $fid source=$st }
                 }
             }
-            # Remove the line, unless the queue changed meanwhile (then the loop looks again).
             :if ($drop) do={
-                :local q2 [/system/script/get $qid source]
-                :if ([:pick $q2 0 [:len $head]] = $head) do={ /system/script/set $qid source=[:pick $q2 [:len $head] [:len $q2]] }
+                :do { /system/script/remove [find name=$best] } on-error={}
+                # Never send the same message again if it could not be removed.
+                :if ([:len [/system/script/find name=$best]] > 0) do={ :set more false }
             }
         }
     }
@@ -421,6 +467,7 @@
     # write themselves, restarts, and the installer switching change alerts on (its message says who installed).
     :local skip false
     :if ($who ~ "script:tg-") do={ :set skip true }
+    :if ((!$person) && ($m ~ "name=tg-msg-")) do={ :set skip true }
     :if ((!$person) && ($m ~ "/system script set (tg-config|tg-known-macs|tg-au-seen|tg-au-pending|tg-au-fwboot|tg-queue|tg-stats|tg-sendfails|tg-fw-seen|tg-usb-known) ")) do={ :set skip true }
     :if ($m ~ "^[Rr]outer (was )?rebooted") do={ :set skip true }
     :if ($m ~ "/system logging add action=tgalert regex=\" by \" ") do={ :set skip true }
@@ -675,7 +722,7 @@
                     :global TgMsg "Restarting once more to finish the update, back in about 2 minutes."
                     /system/script/run tg-notify
                     :local w 0
-                    :while (([:len [/system/script/get [find name=tg-queue] source]] > 0) && ($w < 90)) do={ :delay 1s; :set w ($w + 1) }
+                    :while (([:len [/system/script/find where name~"^tg-msg-"]] > 0) && ($w < 90)) do={ :delay 1s; :set w ($w + 1) }
                     /system/reboot
                 }
             }
@@ -796,7 +843,7 @@
                 :global TgMsg ("Updating RouterOS to " . $latest . " now, back in about 2 minutes. No \"Update done\" message within 15 minutes = something went wrong.")
                 /system/script/run tg-notify
                 :local w 0
-                :while (([:len [/system/script/get [find name=tg-queue] source]] > 0) && ($w < 90)) do={ :delay 1s; :set w ($w + 1) }
+                :while (([:len [/system/script/find where name~"^tg-msg-"]] > 0) && ($w < 90)) do={ :delay 1s; :set w ($w + 1) }
                 :do {
                     /system/package/update/install
                 } on-error={
