@@ -22,7 +22,8 @@ Needs **RouterOS 7.19 or newer** (tested on 7.25.3). Nothing runs on a computer:
 +----------------------------------------------------------+
 |  Your router bot                                         |
 |----------------------------------------------------------|
-|  Telegram alerts installed on MyRouter.          09:12   |
+|  Telegram alerts installed on MyRouter (by               |
+|  admin from 192.168.1.10).                       09:12   |
 |                                                          |
 |  New device joined: Phone, 192.168.1.23 (MAC             |
 |  AA:BB:CC:00:00:02).                             18:40   |
@@ -173,11 +174,14 @@ Keep the quotes and the `|` between them, no spaces. With the example values:
 /system/script/set [find name=tg-config] source="123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11|123456789"
 ```
 
-Within a minute your bot sends:
+Within a minute your bot sends two messages. The second is the change you just made: every change
+to the router is reported with who made it.
 
 ```
 +----------------------------------------------------------------------------------+
-| Telegram alerts installed on <your router name>.                                 |
+| Telegram alerts installed on <your router name> (by <you> from <your computer>). |
+|                                                                                  |
+| Router change: changed script settings (by <you> from <your computer>).          |
 +----------------------------------------------------------------------------------+
 ```
 

@@ -410,20 +410,23 @@
 }
 # Router changes: "<what> by <how>:<user>@<ip>/... (<command>)" -> "Router change: <what> (by <user> from <ip>)."
 :if (($out = "") && ($tp ~ "system") && ($m ~ " by ")) do={
-    :local skip false
-    :if ($m ~ "/system script set (tg-config|tg-known-macs|tg-au-seen|tg-au-pending|tg-au-fwboot|tg-queue|tg-stats|tg-sendfails|tg-fw-seen|tg-usb-known) ") do={ :set skip true }
-    :if ($m ~ "script:tg-") do={ :set skip true }
-    :if ($m ~ "^[Rr]outer (was )?rebooted") do={ :set skip true }
-    # The installer adding its own log rules.
-    :if ($m ~ "action=tg(alert|loginfail)") do={ :set skip true }
     :local by [:find $m " by "]
     :local what [:pick $m 0 $by]
+    # Who: "<how>:<user>@<ip>/..." for a person; "script:X/...", "scheduler:X/...", "dhcp-lease/..." for the router itself.
+    :local who [:pick $m ($by + 4) [:len $m]]
+    :local p [:find $who " ("]
+    :if ([:typeof $p] = "num") do={ :set who [:pick $who 0 $p] }
+    :local person ([:typeof [:find $who "@"]] = "num")
+    # Every change a person makes is reported, also changes to these alerts. Skipped: what the alert scripts
+    # write themselves, restarts, and the installer switching change alerts on (its message says who installed).
+    :local skip false
+    :if ($who ~ "script:tg-") do={ :set skip true }
+    :if ((!$person) && ($m ~ "/system script set (tg-config|tg-known-macs|tg-au-seen|tg-au-pending|tg-au-fwboot|tg-queue|tg-stats|tg-sendfails|tg-fw-seen|tg-usb-known) ")) do={ :set skip true }
+    :if ($m ~ "^[Rr]outer (was )?rebooted") do={ :set skip true }
+    :if ($m ~ "/system logging add action=tgalert regex=\" by \" ") do={ :set skip true }
     # A long log entry continues on extra lines (script text with \ escapes). Those are not changes.
     :if ([:typeof [:find $what "\\"]] = "num") do={ :set skip true }
     :if (!$skip) do={
-        :local who [:pick $m ($by + 4) [:len $m]]
-        :local p [:find $who " ("]
-        :if ([:typeof $p] = "num") do={ :set who [:pick $who 0 $p] }
         :local at [:find $who "@"]
         :if ([:typeof $at] = "num") do={
             :local c -1
@@ -854,7 +857,7 @@
     }
 } on-error={ :put "  Could not set up NTP - the 'was off for N minutes' part will not work." }
 
-# ---------- log rules (added last, so this install doesn't alert about itself) ----------
+# ---------- log rules (added last, so this install doesn't alert about each of its own changes) ----------
 /system/logging/action/add name=tgalert target=script script=tg-log-alert
 /system/logging/action/add name=tgloginfail target=script script=tg-login-failure
 /system/logging/add topics=critical regex="^login failure" action=tgloginfail
@@ -862,11 +865,45 @@
 /system/logging/add topics=account regex="logged in from" action=tgalert
 /system/logging/add topics=ssh regex="^[0-9]+bit public key imported" action=tgalert
 /system/logging/add topics=firewall regex="^tg[ -]" action=tgalert
+# RouterOS hands log lines to the alert script a moment late: wait, so the lines for the rules added above are
+# delivered before the rule that reports router changes exists.
+:delay 2s
 /system/logging/add topics=system,info,!account regex=" by " action=tgalert
 
 # ---------- start ----------
 :global TgAliveRead true
 :global TgMsg ("Telegram alerts installed on " . [/system/identity/get name] . ".")
+# Who installed: from the router's log line for the last log rule added above, read like the change alerts do.
+:do {
+    :global TgMsg
+    :local ids [/log/find where topics~"system" and message~"^log rule added by "]
+    :if ([:len $ids] > 0) do={
+        :local m [/log/get ($ids->([:len $ids] - 1)) message]
+        :local who [:pick $m ([:find $m " by "] + 4) [:len $m]]
+        :local p [:find $who " ("]
+        :if ([:typeof $p] = "num") do={ :set who [:pick $who 0 $p] }
+        :local at [:find $who "@"]
+        :if ([:typeof $at] = "num") do={
+            :local c -1
+            :local q [:find $who ":"]
+            :local go true
+            :while ($go) do={
+                :set go false
+                :if ([:typeof $q] = "num") do={
+                    :if ($q < $at) do={ :set c $q; :set q [:find $who ":" $q]; :set go true }
+                }
+            }
+            :local ip [:pick $who ($at + 1) [:len $who]]
+            :local sl [:find $ip "/"]
+            :if ([:typeof $sl] = "num") do={ :set ip [:pick $ip 0 $sl] }
+            :set who ([:pick $who ($c + 1) $at] . " from " . $ip)
+        } else={
+            :local sl [:find $who "/"]
+            :if ([:typeof $sl] = "num") do={ :set who [:pick $who 0 $sl] }
+        }
+        :if ([:len $who] > 0) do={ :set TgMsg ("Telegram alerts installed on " . [/system/identity/get name] . " (by " . $who . ").") }
+    }
+} on-error={}
 /system/script/run tg-notify
 :if ([:typeof [:find [/system/script/get [find name=tg-config] source] "|"]] = "num") do={
     :put "Done. Your bot is already set - a test message is on its way."
