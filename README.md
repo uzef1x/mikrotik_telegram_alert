@@ -22,26 +22,26 @@ Needs **RouterOS 7.19 or newer** (tested on 7.25.3). Nothing runs on a computer:
 +----------------------------------------------------------+
 |  Your router bot                                         |
 |----------------------------------------------------------|
-|  Telegram alerts installed on MyRouter (by               |
-|  admin from 192.168.1.10).                       09:12   |
+|  MyRouter: Telegram alerts installed (by admin           |
+|  from 192.168.1.10).                             09:12   |
 |                                                          |
-|  New device joined: Phone, 192.168.1.23 (MAC             |
-|  AA:BB:CC:00:00:02).                             18:40   |
+|  MyRouter: New device joined: Phone,                     |
+|  192.168.1.23 (MAC AA:BB:CC:00:00:02).           18:40   |
 |                                                          |
-|  Failed router login: admin from 192.168.1.50            |
-|  (Winbox).                                       21:03   |
+|  MyRouter: Failed router login: admin from               |
+|  192.168.1.50 (Winbox).                          21:03   |
 |                                                          |
-|  Router change: system identity changed (by              |
-|  admin from 192.168.1.10).                       21:05   |
+|  MyRouter: Router change: system identity                |
+|  changed (by admin from 192.168.1.10).           21:05   |
 |                                                          |
-|  Cable unplugged: port 1 (internet).             22:17   |
+|  MyRouter: Cable unplugged: port 1 (internet).   22:17   |
 |                                                          |
-|  Router back online, was off for 5 hours 30              |
-|  minutes.                                        07:31   |
+|  MyRouter: Router back online, was off for 5             |
+|  hours 30 minutes.                               07:31   |
 |                                                          |
-|  Weekly report: all OK, up 6 days. Since                 |
-|  2026-12-13: failed logins 1, blocked IPs 0,             |
-|  new devices 2, router changes 3. RouterOS               |
+|  MyRouter: Weekly report: all OK, up 6 days.             |
+|  Since 2026-12-13: failed logins 1, blocked IPs          |
+|  0, new devices 2, router changes 3. RouterOS            |
 |  7.25.3, up to date.                             04:05   |
 +----------------------------------------------------------+
 ```
@@ -179,9 +179,10 @@ to the router is reported with who made it.
 
 ```
 +----------------------------------------------------------------------------------+
-| Telegram alerts installed on <your router name> (by <you> from <your computer>). |
+| <your router name>: Telegram alerts installed (by <you> from <your computer>).   |
 |                                                                                  |
-| Router change: changed script settings (by <you> from <your computer>).          |
+| <your router name>: Router change: changed script settings                       |
+| (by <you> from <your computer>).                                                 |
 +----------------------------------------------------------------------------------+
 ```
 
@@ -211,7 +212,7 @@ To see which rule it was, add a name after `tg-`, for example `log-prefix="tg-ss
 
 ```
 +----------------------------------------------------------------------------------+
-| Firewall (ssh): TCP from 203.0.113.7 to port 22 on ether1.                       |
+| MyRouter: Firewall (ssh): TCP from 203.0.113.7 to port 22 on ether1.             |
 +----------------------------------------------------------------------------------+
 ```
 

@@ -18,17 +18,19 @@
 # Remove everything: import telegram-alerts-uninstall.rsc
 #
 # Everything this adds is named tg-... (scripts, schedulers, address lists) or commented "tg-alerts".
-# The two logging actions are tgalert and tgloginfail (RouterOS allows only letters and numbers there).
+# Router events are read from the router's log by tg-logwatch, a script that runs all the time.
 
 :put "Installing Telegram alerts..."
 
 # ---------- stop here, before any change, if this RouterOS lacks what the scripts use ----------
 :do {
-    :local p [:parse ":local a [:timestamp]; :local b [:serialize to=json {\"a\"=1}]; /file/add name=x contents=y; /system/resource/hardware/find; /system/ntp/client/servers/find"]
+    :local p [:parse ":local c [:toid \"*0\"]; :local a [:timestamp]; :local b [:serialize to=json {\"a\"=1}]; /file/add name=x contents=y; /system/resource/hardware/find; /system/ntp/client/servers/find"]
 } on-error={ :error "This RouterOS is too old for Telegram alerts - update RouterOS first. Nothing was changed." }
 
 # ---------- remove a previous install (keeps tg-config, the device list, update state and the auto-update on/off) ----------
-# The rule that reports router changes goes first, so removing the rest is not reported.
+# The log reader stops first, so removing the rest is not reported. Older versions used log rules instead:
+# there the rule that reports router changes goes first.
+/system/script/job/remove [find where script=tg-logwatch]
 /system/logging/remove [find where action~"^tg(alert|loginfail)\$" and regex=" by "]
 /system/logging/remove [find where action~"^tg(alert|loginfail)\$"]
 /system/logging/action/remove [find where name~"^tg(alert|loginfail)\$"]
@@ -61,6 +63,11 @@
         :if ([:typeof $nl] = "num") do={ :set line [:pick $q 0 $nl]; :set q [:pick $q ($nl + 1) [:len $q]] } else={ :set q "" }
         :if ([:pick $line ([:len $line] - 1) [:len $line]] = "\r") do={ :set line [:pick $line 0 ([:len $line] - 1)] }
         :if ([:len $line] > 0) do={
+            :local b1 [:find $line "|"]
+            :if ([:typeof $b1] = "num") do={
+                :local b2 [:find $line "|" $b1]
+                :if ([:typeof $b2] = "num") do={ :set line ([:pick $line 0 ($b2 + 1)] . [/system/identity/get name] . ": " . [:pick $line ($b2 + 1) [:len $line]]) }
+            }
             :local n ($base + $i)
             :do { :set n [:tonsec [:totime [:pick $line 0 [:find $line "|"]]]] } on-error={}
             :local done false
@@ -93,6 +100,8 @@
     :set nl [:find $msg "\n"]
 }
 :log warning ("ALERT: " . $msg)
+# Every message starts with the router's name, so alerts from several routers in one chat can be told apart.
+:set msg ([/system/identity/get name] . ": " . $msg)
 # Each waiting message is its own script tg-msg-<time in ns>: adding a script cannot overwrite another message,
 # the way two alerts editing one shared list at the same moment could. At most 30 wait; the oldest is dropped.
 :local ts [:timestamp]
@@ -139,6 +148,11 @@
 # a scheduled script does not keep global variables from one run to the next.
 # Telegram refused it (HTTP 4xx except 429): retried each minute, dropped after 10 refusals.
 # Any other failure (no connection, timeout, certificate, Telegram busy): it waits, however long that takes.
+# Also keeps the log reader running: if it has stopped, start it again (it then says so in a message).
+# Not while the router is starting (the tg-logwatch schedule starts it then) or being installed (no schedule yet).
+:if (([:len [/system/scheduler/find name=tg-logwatch]] > 0) && ([:len [/system/script/job/find where script=tg-logwatch]] = 0) && ([/system/resource/get uptime] > 2m)) do={
+    :execute script="/system/script/run tg-logwatch"
+}
 :local cfg [/system/script/get [find name=tg-config] source]
 :local bar [:find $cfg "|"]
 :if ([:typeof $bar] = "num") do={
@@ -245,6 +259,8 @@
 
 # ---------- failed logins (optional 1-day block after 3 failures) ----------
 /system/script/add name=tg-login-failure policy=read,write,test dont-require-permissions=yes comment="tg-alerts: failed login alert and optional block" source={
+:global TgLogMsg
+:local message [:tostr $TgLogMsg]
 :global TgCountKey "fail"
 /system/script/run tg-count
 :local at [:find $message " from "]
@@ -317,9 +333,11 @@
 }
 
 # ---------- log events: cables, logins, SSH keys, router changes ----------
-/system/script/add name=tg-log-alert policy=read,write,test dont-require-permissions=yes comment="tg-alerts: turns log entries into alerts (logging action tgalert)" source={
-:local m [:tostr $message]
-:local tp [:tostr $topics]
+/system/script/add name=tg-log-alert policy=read,write,test dont-require-permissions=yes comment="tg-alerts: turns log entries into alerts (handed over by tg-logwatch)" source={
+:global TgLogMsg
+:global TgLogTopics
+:local m [:tostr $TgLogMsg]
+:local tp [:tostr $TgLogTopics]
 :local out ""
 # Cable: "ether5 link up (speed 1G, full duplex)" / "ether5 link down"
 :local ifc ""
@@ -344,14 +362,15 @@
         :set out ("Cable unplugged: " . $port . ".")
     }
 }
-# Login other than SSH: "user X logged in from IP via web"
-:if (($out = "") && ($m ~ "^user .+ logged in from .+ via ") && !($m ~ " via ssh\$")) do={
+# Login: "user X logged in from IP via web" (also ssh, winbox, api)
+:if (($out = "") && ($m ~ "^user .+ logged in from .+ via ")) do={
     :local f [:find $m " logged in from "]
     :local v [:find $m " via " $f]
     :local via [:pick $m ($v + 5) [:len $m]]
     :if ($via = "web") do={ :set via "web interface" }
     :if ($via ~ "api") do={ :set via "API" }
     :if ($via = "winbox") do={ :set via "Winbox" }
+    :if ($via = "ssh") do={ :set via "SSH" }
     :set out ("Router login: " . [:pick $m 5 $f] . " from " . [:pick $m ($f + 16) $v] . " (" . $via . ").")
 }
 # SSH key added: "256bit public key imported, owner=NAME, fingerprint=..."
@@ -464,13 +483,12 @@
     :if ([:typeof $p] = "num") do={ :set who [:pick $who 0 $p] }
     :local person ([:typeof [:find $who "@"]] = "num")
     # Every change a person makes is reported, also changes to these alerts. Skipped: what the alert scripts
-    # write themselves, restarts, and the installer switching change alerts on (its message says who installed).
+    # write themselves, and restarts (they get their own message).
     :local skip false
     :if ($who ~ "script:tg-") do={ :set skip true }
     :if ((!$person) && ($m ~ "name=tg-msg-")) do={ :set skip true }
     :if ((!$person) && ($m ~ "/system script set (tg-config|tg-known-macs|tg-au-seen|tg-au-pending|tg-au-fwboot|tg-queue|tg-stats|tg-sendfails|tg-fw-seen|tg-usb-known) ")) do={ :set skip true }
     :if ($m ~ "^[Rr]outer (was )?rebooted") do={ :set skip true }
-    :if ($m ~ "/system logging add action=tgalert regex=\" by \" ") do={ :set skip true }
     # A long log entry continues on extra lines (script text with \ escapes). Those are not changes.
     :if ([:typeof [:find $what "\\"]] = "num") do={ :set skip true }
     :if (!$skip) do={
@@ -510,6 +528,126 @@
 :if ($out != "") do={
     :global TgMsg $out
     /system/script/run tg-notify
+}
+}
+
+# ---------- log reader: hands every new log entry to the alert scripts ----------
+/system/script/add name=tg-logwatch policy=read,write,test dont-require-permissions=yes comment="tg-alerts: reads every new log entry (runs all the time)" source={
+# RouterOS's own logging actions skip log entries while their script is still busy with an earlier one, so of
+# several changes made at once only the first was reported. This reads the log itself, every entry in turn.
+# Log entries are numbered one after another (*0, *1, ... from each restart). Asking for the next number takes
+# about 1 ms, so it asks every second. Once a minute it also looks at the whole log, for gaps.
+:global TgLogStart
+:global TgMsg
+:local hex do={
+    :local d "0123456789ABCDEF"
+    :local n [:tonum $1]
+    :local s ""
+    :if ($n <= 0) do={ :return "0" }
+    :while ($n > 0) do={
+        :set s ([:pick $d ($n % 16)] . $s)
+        :set n ($n / 16)
+    }
+    :return $s
+}
+:local num do={ :local s [:tostr $1]; :return [:tonum ("0x" . [:pick $s 1 [:len $s]])] }
+# Which entries go to which alert script (topics and text, as RouterOS writes them).
+:local handle do={
+    :global TgLogMsg
+    :global TgLogTopics
+    :local t (";" . $tp . ";")
+    :local run ""
+    :if (([:typeof [:find $t ";critical;"]] = "num") && ($m ~ "^login failure")) do={ :set run "tg-login-failure" }
+    :if (([:typeof [:find $t ";interface;"]] = "num") && ($m ~ "link (up|down)")) do={ :set run "tg-log-alert" }
+    :if (([:typeof [:find $t ";account;"]] = "num") && ($m ~ "logged in from")) do={ :set run "tg-log-alert" }
+    :if (([:typeof [:find $t ";ssh;"]] = "num") && ($m ~ "^[0-9]+bit public key imported")) do={ :set run "tg-log-alert" }
+    :if (([:typeof [:find $t ";firewall;"]] = "num") && ($m ~ "^tg[ -]")) do={ :set run "tg-log-alert" }
+    :if (([:typeof [:find $t ";system;"]] = "num") && ([:typeof [:find $t ";info;"]] = "num") && ([:typeof [:find $t ";account;"]] != "num") && ($m ~ " by ")) do={ :set run "tg-log-alert" }
+    :if ($run != "") do={
+        :set TgLogMsg $m
+        :set TgLogTopics $tp
+        :onerror e in={ /system/script/run $run } do={ :log error ("tg-alerts: could not check a log entry: " . $e) }
+    }
+}
+:local go true
+:local last -1
+:local start [:tostr $TgLogStart]
+:set TgLogStart ""
+:if ([:len $start] > 0) do={
+    # Started by the installer: from the first entry after the install.
+    :set last [:tonum $start]
+} else={
+    :if ([/system/resource/get uptime] > 2m) do={
+        # Started again by tg-flush after it had stopped. Wait, so that a reader started at the same moment
+        # by the installer is the one that stays.
+        :delay 2s
+        :if ([:len [/system/script/job/find where script=tg-logwatch]] > 1) do={ :set go false } else={
+            :local L [/log/find]
+            :if ([:len $L] > 0) do={ :set last [$num ($L->([:len $L] - 1))] }
+            :set TgMsg "Alerts had stopped and were started again. Router events of the minute before may be missing."
+            /system/script/run tg-notify
+        }
+    }
+    # After a restart: from the first entry since the start.
+}
+:local tick 0
+:while ($go) do={
+    :local more true
+    :while ($more) do={
+        :local id [:toid ("*" . [$hex ($last + 1)])]
+        :local m ""
+        :local tp ""
+        :local ok false
+        # A number not used yet does not fail: it reads as an entry without topics. Every real entry has topics.
+        :onerror e in={
+            :set tp [:tostr [/log/get $id topics]]
+            :if ([:len $tp] > 0) do={
+                :set m [/log/get $id message]
+                :set ok true
+            }
+        } do={}
+        :if ($ok) do={
+            :set last ($last + 1)
+            $handle m=$m tp=$tp
+        } else={
+            :set more false
+        }
+    }
+    :set tick ($tick + 1)
+    :if ($tick >= 60) do={
+        :set tick 0
+        :onerror e in={
+            :local L [/log/find]
+            :local n [:len $L]
+            :if ($n > 0) do={
+                :local oldest [$num ($L->0)]
+                :local newest [$num ($L->($n - 1))]
+                # The log was started again from *0: read it from its start.
+                :if ($newest < $last) do={ :set last ($oldest - 1) }
+                :if ($oldest > ($last + 1)) do={
+                    :set TgMsg (($oldest - $last - 1) . " router log entries were not checked: they came faster than the router's log keeps them.")
+                    /system/script/run tg-notify
+                    :set last ($oldest - 1)
+                }
+                # Entries after a skipped number: read them from the list.
+                :if ($newest > $last) do={
+                    :local i $n
+                    :local back true
+                    :while ($back) do={
+                        :if ($i = 0) do={ :set back false } else={
+                            :if ([$num ($L->($i - 1))] > $last) do={ :set i ($i - 1) } else={ :set back false }
+                        }
+                    }
+                    :for k from=$i to=($n - 1) do={
+                        :local e2 ($L->$k)
+                        :onerror x in={ $handle m=[/log/get $e2 message] tp=[:tostr [/log/get $e2 topics]] } do={}
+                        :set last [$num $e2]
+                    }
+                }
+            }
+        } do={ :log error ("tg-alerts: log check failed: " . $e) }
+    }
+    :delay 1s
 }
 }
 
@@ -904,26 +1042,14 @@
     }
 } on-error={ :put "  Could not set up NTP - the 'was off for N minutes' part will not work." }
 
-# ---------- log rules (added last, so this install doesn't alert about each of its own changes) ----------
-/system/logging/action/add name=tgalert target=script script=tg-log-alert
-/system/logging/action/add name=tgloginfail target=script script=tg-login-failure
-/system/logging/add topics=critical regex="^login failure" action=tgloginfail
-/system/logging/add topics=interface regex="link (up|down)" action=tgalert
-/system/logging/add topics=account regex="logged in from" action=tgalert
-/system/logging/add topics=ssh regex="^[0-9]+bit public key imported" action=tgalert
-/system/logging/add topics=firewall regex="^tg[ -]" action=tgalert
-# RouterOS hands log lines to the alert script a moment late: wait, so the lines for the rules added above are
-# delivered before the rule that reports router changes exists.
-:delay 2s
-/system/logging/add topics=system,info,!account regex=" by " action=tgalert
 
 # ---------- start ----------
 :global TgAliveRead true
-:global TgMsg ("Telegram alerts installed on " . [/system/identity/get name] . ".")
-# Who installed: from the router's log line for the last log rule added above, read like the change alerts do.
+:global TgMsg "Telegram alerts installed."
+# Who installed: from the router's log line for the last script added above, read like the change alerts do.
 :do {
     :global TgMsg
-    :local ids [/log/find where topics~"system" and message~"^log rule added by "]
+    :local ids [/log/find where topics~"system" and message~"^new script added by "]
     :if ([:len $ids] > 0) do={
         :local m [/log/get ($ids->([:len $ids] - 1)) message]
         :local who [:pick $m ([:find $m " by "] + 4) [:len $m]]
@@ -948,10 +1074,36 @@
             :local sl [:find $who "/"]
             :if ([:typeof $sl] = "num") do={ :set who [:pick $who 0 $sl] }
         }
-        :if ([:len $who] > 0) do={ :set TgMsg ("Telegram alerts installed on " . [/system/identity/get name] . " (by " . $who . ").") }
+        :if ([:len $who] > 0) do={ :set TgMsg ("Telegram alerts installed (by " . $who . ").") }
     }
 } on-error={}
 /system/script/run tg-notify
+# ---------- start reading the log ----------
+# From the first entry after this install, so its own changes are not reported one by one (the message
+# above says who installed). The tg-logwatch schedule starts the reader again after each restart.
+/system/scheduler/add name=tg-logwatch start-time=startup on-event=tg-logwatch policy=read,write,test comment="tg-alerts: start the log reader after a restart"
+{
+    :delay 1s
+    :local L [/log/find]
+    :local at -1
+    :if ([:len $L] > 0) do={
+        :local s [:tostr ($L->([:len $L] - 1))]
+        :set at [:tonum ("0x" . [:pick $s 1 [:len $s]])]
+    }
+    :execute script=(":global TgLogStart \"" . $at . "\"; /system/script/run tg-logwatch")
+}
+# The alerts read the router's log: it has to keep info and error entries (RouterOS does by default).
+{
+    :local info false
+    :local err false
+    :foreach r in=[/system/logging/find where action=memory and disabled=no] do={
+        :local t [:tostr [/system/logging/get $r topics]]
+        :if ($t ~ "(^|;)info(;|\$)") do={ :set info true }
+        :if ($t ~ "(^|;)(error|critical)(;|\$)") do={ :set err true }
+    }
+    :if (!$info) do={ :put "  Note: the router's log keeps no info entries, so most alerts cannot work. Fix:  /system/logging/add topics=info action=memory" }
+    :if (!$err) do={ :put "  Note: the router's log keeps no error entries, so failed-login alerts cannot work. Fix:  /system/logging/add topics=error action=memory" }
+}
 :if ([:typeof [:find [/system/script/get [find name=tg-config] source] "|"]] = "num") do={
     :put "Done. Your bot is already set - a test message is on its way."
 } else={

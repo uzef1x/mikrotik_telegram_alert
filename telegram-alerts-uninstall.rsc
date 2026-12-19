@@ -2,7 +2,9 @@
 # Run in Terminal after uploading:  /import file-name=telegram-alerts-uninstall.rsc
 # NTP time sync, if the installer turned it on, is left on.
 
-# The rule that reports router changes goes first, so removing the rest is not reported.
+# The log reader stops first, so removing the rest is not reported. Older versions used log rules instead:
+# there the rule that reports router changes goes first.
+/system/script/job/remove [find where script=tg-logwatch]
 /system/logging/remove [find where action~"^tg(alert|loginfail)\$" and regex=" by "]
 /system/logging/remove [find where action~"^tg(alert|loginfail)\$"]
 /system/logging/action/remove [find where name~"^tg(alert|loginfail)\$"]
